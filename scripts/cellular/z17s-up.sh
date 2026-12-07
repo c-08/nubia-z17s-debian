@@ -47,7 +47,15 @@
 #   ipa-new-148.ko     md5 7a6a94ec… = 147 + ep16 聚合关闭 + TX 唤醒修复，10-27 23:xx 验证过能上网
 #   ipa-z17s-148.ko    md5 73bae150… = 另一次构建（差 37311 字节），10-28 全部失败用的就是它
 # 可用 KO=/root/ipa-new-147.ko sh /root/z17s-up.sh 覆盖
-KO=${KO:-/root/ipa-new-148.ko}
+KO=${KO:-/root/ipa-1207-r149.ko}
+
+# ★ 2026-12-07 r149：把「已验证成功」的时序/参数固化为默认，裸跑即等价于验证命令
+#   EARLY=1 : insmod 紧跟 modem online（不等 DS 落定 30s），注册等待后置
+#   PTINY   : qmi_flt=1（modem 侧 filter 安装）+ uc_power_early=1（probe 时给 uC 代理供电）
+#   systemd 服务 ExecStart 是裸跑脚本，必须靠这里的默认值才能复现成功状态
+#   想回到老行为：EARLY= PTINY= sh /root/z17s-up.sh
+EARLY=${EARLY-1}
+PTINY=${PTINY-"z17s_qmi_flt=1 z17s_uc_power_early=1"}
 # APN：命令行 $1 优先；否则按注册到的 PLMN 自动选（换卡后不用改脚本）
 APN=${1:-}
 POSTREG=${POSTREG:-30}		# 注册完成 -> 再等这么久
@@ -121,7 +129,7 @@ done
 [ "$m" = online ] || die "modem 未能进入 online（uptime $(cut -d. -f1 /proc/uptime)s）"
 
 i=0; reg=0
-while [ $i -lt 75 ]; do
+while [ $i -lt 75 ] && [ -z "${EARLY:-}" ]; do
 	# 只在 online 之后查 NAS；shutting-down 时发 NAS 会挂内核
 	if timeout 20 qmicli -d qrtr://0 -p --nas-get-serving-system 2>/dev/null |
 	   grep -q "Registration state: 'registered'"; then
@@ -129,7 +137,7 @@ while [ $i -lt 75 ]; do
 	fi
 	i=$((i + 1)); sleep 4
 done
-if [ "$reg" != 1 ]; then
+if [ "$reg" != 1 ] && [ -z "${EARLY:-}" ]; then
 	# 未注册时先把「是卡的问题还是网络的问题」分清，别浪费时间调 IPA
 	say "  !! 未注册。诊断："
 	say "     serving: $(timeout 20 qmicli -d qrtr://0 -p --nas-get-serving-system 2>/dev/null |
@@ -169,6 +177,7 @@ case "$APN" in
 	*) say "  WARN: APN 异常(\"$APN\")，回退 3gnet"; APN=3gnet ;;
 esac
 
+[ -n "${EARLY:-}" ] && POSTREG=0   # Z17S: EARLY 时不等 DS，svc49 出现即 insmod
 say "== [3] 再等 ${POSTREG}s 让 DS 落定 =="
 [ "$PREWAIT" -gt 0 ] && sleep "$PREWAIT"
 sleep "$POSTREG"
@@ -187,7 +196,7 @@ else
 		z17s_defroute=15 z17s_en_rule=0x20
 		z17s_qwatch=1 z17s_kick=1 z17s_uc_dump=1 z17s_fc=0
 		z17s_ic_delay=1500 z17s_ic_repeat=3 z17s_ic_gap=400
-		z17s_qmi_flt=1 z17s_qmi_rt_tbl=8 z17s_qmi_src_pipe=-2 z17s_smp2p_rearm=1
+		z17s_qmi_flt=0 z17s_qmi_ex=0 z17s_qmi_ex37=0 z17s_qmi_rt_tbl=8 z17s_qmi_src_pipe=-2 z17s_smp2p_rearm=1
 		z17s_rx_zero=64 z17s_dl_rule=1 z17s_dl_flt_ep=5 z17s_dl_dst_ep=16 z17s_dl_rt_slot=9
 		z17s_dump_setup=1 z17s_srv_rcv_sz=34021 z17s_tbl_every=0 z17s_lcl_every=0
 		z17s_notif=1 z17s_notif_fidx=1 z17s_notif_pipe=5 z17s_qmi_ex=1
@@ -199,13 +208,15 @@ else
 		z17s_defroute=15 z17s_en_rule=0x20
 		z17s_qwatch=1 z17s_uc_dump=1 z17s_fc=0
 		z17s_ic_delay=1500 z17s_ic_repeat=3 z17s_ic_gap=400
-		z17s_qmi_flt=1 z17s_qmi_rt_tbl=8 z17s_qmi_src_pipe=-2 z17s_smp2p_rearm=1
+		z17s_qmi_flt=0 z17s_qmi_ex=0 z17s_qmi_ex37=0 z17s_qmi_rt_tbl=8 z17s_qmi_src_pipe=-2 z17s_smp2p_rearm=1
 		z17s_rx_zero=64 z17s_dl_rule=1 z17s_dl_flt_ep=5 z17s_dl_dst_ep=16 z17s_dl_rt_slot=9
 		z17s_dump_setup=1 z17s_srv_rcv_sz=34021 z17s_tbl_every=0 z17s_lcl_every=0
 		z17s_notif=1 z17s_notif_fidx=1 z17s_notif_pipe=5 z17s_qmi_ex=1
 		z17s_noqstop=1"
 	# PONLY=min 时直接用 r147.sh 原版参数集（复现 10-27 22:38 成功那次）
 	case "${PONLY:-}" in min) P_FULL="$P_MIN" ;; esac
+	# Z17S: PTINY 允许完全覆盖参数集（10-29 精确复现用）
+	[ -n "${PTINY:-}" ] && P_FULL="$P_FULL $PTINY"
 	insmod "$KO" $P_FULL
 	if [ $? -ne 0 ]; then
 		say "  完整参数集被拒 -> 用精简参数集（r147.sh 原版）重试"
@@ -232,6 +243,33 @@ done
 say "  OK"
 
 # ------------------------------------------- 5b. ep18 聚合旁路（成功那次做过）
+if [ -n "${EARLY:-}" ]; then
+	say "== [5a] 等注册（EARLY：insmod 已提前，注册后置）=="
+	i=0; reg=0
+	while [ $i -lt 75 ]; do
+		if timeout 20 qmicli -d qrtr://0 -p --nas-get-serving-system 2>/dev/null |
+		   grep -q "Registration state: 'registered'"; then
+			reg=1; break
+		fi
+		i=$((i + 1)); sleep 4
+	done
+	if [ "$reg" != 1 ]; then
+		say "  未注册，尝试射频循环（low-power -> online）"
+		timeout 25 qmicli -d qrtr://0 -p --dms-set-operating-mode=low-power >/dev/null 2>&1
+		sleep 8
+		timeout 25 qmicli -d qrtr://0 -p --dms-set-operating-mode=online >/dev/null 2>&1
+		i=0
+		while [ $i -lt 40 ]; do
+			if timeout 20 qmicli -d qrtr://0 -p --nas-get-serving-system 2>/dev/null |
+			   grep -q "Registration state: 'registered'"; then
+				reg=1; break
+			fi
+			i=$((i + 1)); sleep 4
+		done
+	fi
+	say "  注册 reg=$reg（uptime $(cut -d. -f1 /proc/uptime)s）"
+fi
+
 say "== [5b] ep18 聚合旁路 =="
 if echo "18 0" > "$P/z17s_aggr_reg" 2>/dev/null; then
 	say "  $(dmesg | grep -a 'Z17SAGGRREG' | tail -2 | sed 's/.*Z17SAGGRREG //' | tr '\n' ' ')"
@@ -306,6 +344,7 @@ say "  $(ip route get 223.5.5.5 | head -1)"
 say "== [10] 自检 =="
 # ep16 聚合二次确认：开机时 [5c] 写在呼叫建立之前，IPA 后续初始化可能覆盖它。
 # 这里在呼叫已经活着的时候再压一次，并直接读回寄存器确认。
+dmesg > /root/z17s-insmod-phase.log 2>/dev/null   # Z17S: 保留 insmod 阶段日志再清
 dmesg -c >/dev/null 2>&1
 echo "16 0" > "$P/z17s_aggr_reg" 2>/dev/null
 # tail -2 的两行是 before / wrote 两条，取 head -1 拿 before 那条（带 en=）

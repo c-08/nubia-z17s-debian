@@ -1,0 +1,20 @@
+[Unit]
+Description=Z17S cellular bring-up (insmod + rmnet0 + data call + default route)
+Documentation=file:/root/z17s-up.sh
+After=network-online.target z17s-oemfsg.service rmtfs.service tqftpserv.service
+Wants=network-online.target z17s-oemfsg.service rmtfs.service tqftpserv.service
+# 只有 /dev/sdf 存在（即 modem 存储可见）时才尝试
+ConditionPathExists=/dev/sdf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/root/z17s-up.sh
+TimeoutStartSec=600
+# 呼叫进程是 setsid 出去的常驻 python，脚本失败时不要连它一起杀掉
+KillMode=process
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
