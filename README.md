@@ -29,14 +29,14 @@
 | 蓝牙                   | ✅                  | 设备树硬编码的 NV 与 persist 一致，无需改动                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | 音频                   | ✅                  | `card 0: Nubia-Z17S` 已注册                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Wi-Fi                | ✅ **可用（10-29 修复）** | 能连 5GHz、硬件加密、下行实测 **15–18.5 MB/s**（10-29 复测；192 MB 持续 13.7 MB/s 零抖动），累计 200+ MB 不崩。之前"高传输就卡死"的真凶**不是加密**，而是 `ath10k` 的 in-order RX 路径把「A-MSDU 跨两条指示」当成致命错误（`rx_confused`）⇒ RX 环枯竭 ⇒ 固件饿死崩 ⇒ ADSP 崩 ⇒ **modem 一起崩**。补丁只改 `htt_rx.c` 一处：`-EAGAIN` 丢这一小段而不置 `rx_confused`。见 [docs/WiFi-A-MSDU修复.md](docs/WiFi-A-MSDU修复.md)                                                                                                                       |
-| **蜂窝（手机卡）**          | ✅ **可用（10-29 打通）** | **数据面已通，能真正上网**：下行 **2.85–3.0 Mbit/s**（= 这张卡的套餐限速，已打满）、`ping` 零丢包、DNS / HTTP / HTTPS 全通、**开机 172 秒全自动上线**（`TARGET=90`）。两个决定性修复：① **`insmod` 必须在 modem 注册之后**（早加载会让 modem 侧 GSI 通道不启动 ⇒ 假连接）；② **ep16 聚合旁路** —— IPA 硬件把下行多包聚合成一帧却只写第一个包的 QMAP 长度，`rmnet_map_ingress_handler()` 只 trim 到该长度就上送，**其余整段丢弃（下行只上送 38%）**，关掉聚合后 2.3 KB/s → 332–374 KB/s。见 [docs/蜂窝G5-数据面打通.md](docs/蜂窝G5-数据面打通.md)                                                   |
+| **蜂窝（手机卡）**          | ✅ **可用（10-29 打通 · 12-07 定版）** | **能真正上网**：下行 **2.85–3.0 Mbit/s**（= 这张卡的套餐限速，已打满）、`ping` 零丢包、DNS / HTTP / HTTPS 全通、**开机 49 秒全自动上线**（`z17s-up.service`，三次冷启动判据全绿）。三个决定性点：① **`insmod` 必须在 modem 注册之后**（早加载会让 modem 侧 GSI 通道不启动 ⇒ 假连接）；② **ep16 必须保持 `.aggregation = true`** —— 改成 `false` 却留下 `aggr_time_limit` / `aggr_close_eof`，`ipa_endpoint_data_valid()` 判整个端点非法、**ep16 根本不创建 ⇒ 下行 100% 死**（聚合实际由脚本 `[5c]` 运行时写 `z17s_aggr_reg` 关闭，见 [修复记录 §21](docs/修复记录.md)）；③ QMI 握手前要给 **uC 上电**（`z17s_uc_power_early=1`）。见 [docs/蜂窝G5-数据面打通.md](docs/蜂窝G5-数据面打通.md) |
 | **短信**               | ✅ **可用（10-29 打通）** | 收、发、转发全通。QMI WMS（service 5）在，ModemManager 1.24 完整接管。已装 **DbusSmsForwardCPlus**（`dbussms.service`）：网页 + HTTP API 在 **1102** 端口，`GET /api?telnum=…&smstext=…` 即可发短信，收到短信实时转发到 **企业微信群机器人**（key 单独存 `/root/sms/webhook.conf`，600 权限，不进仓库）。转发失败会重试 3 次并落待补发队列，`z17s-sms-replay.timer` 每 5 min 自动补发 —— **刚开机没网时不丢消息**。**原版在 MM 1.24 上完全不可用**（modem 路径写死 `Modem/0`、match 规则同样写死、收发共用一条 D-Bus 连接会挂死），已修 3 个 bug。见 [docs/短信转发与发送.md](docs/短信转发与发送.md) |
 | 摄像头 / NFC / 指纹 / 传感器 | ❓                  | 未验证                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 显示                   | ⚠️                 | 下半屏重叠（上游已知缺陷）                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | **息屏运行**             | ✅ **可用（10-29）**    | `z17s-screen off` 关背光息屏、`on` 恢复，开机由 `z17s-screen.service` 自动执行。**只动背光，绝不用 `fb0/blank`** —— 本机 DPU 原子提交扛不住 `blank=4`，写下去立刻报 `vblank timeout` / `commit done -110`。见 [docs/息屏与背光.md](docs/息屏与背光.md)                                                                                                                                                                                                                                             |
 
 **结论：这是一台"USB 为主，蜂窝 + Wi-Fi 都可用"的机器。** 日常网络走 USB（0ms 延迟、稳定），  
-出门 / 没 PC 时切蜂窝（2.85–3.0 Mbit/s，卡限速 3M，开机 172 秒自动上线），同一 AP 下走 Wi-Fi（15–18.5 MB/s）。  
+出门 / 没 PC 时切蜂窝（2.85–3.0 Mbit/s，卡限速 3M，**开机 49 秒**自动上线），同一 AP 下走 Wi-Fi（15–18.5 MB/s）。  
 手机卡还能收发短信（1102 端口网页 / API + 实时转发）。  
 **两个无线通路都踩过"看起来连着、其实已经死了"的坑**，判活请看计数器而不是链路状态。
 
@@ -62,12 +62,12 @@
 | **⭐ 手机卡到底能不能救** —— 可行性评估：证据链、三道门、逐日计划、风险止损                                                                              | [docs/蜂窝可行性评估.md](docs/蜂窝可行性评估.md)             |
 | **⭐ 手机卡实测到哪一步了** —— G1/G2 上机全过程：IPA 满分通过、modem 拉回 online、LTE 注册成功、G3 卡点与死前现场                                            | [docs/蜂窝G1G2实测.md](docs/蜂窝G1G2实测.md)           |
 | **⭐⭐ 手机卡最新进展（G3 已通）** —— 单进程 libqmi 三步连做拿到联通真实 IP；`ip link set rmnet_ipa0 up` 硬挂起的零日志尸检与源码级根因；下一步仪器化热换方案                | [docs/蜂窝G3与IPA数据面.md](docs/蜂窝G3与IPA数据面.md)     |
-| **⭐⭐⭐ 手机卡已经能上网了（10-29）** —— 数据面打通全过程：`insmod` 时序、**ep16 聚合导致下行只上送 38%** 的定量证据与修复、332–374 KB/s 实测、开机自动上线、SIM 卡兼容性结论、全套红线 | [docs/蜂窝G5-数据面打通.md](docs/蜂窝G5-数据面打通.md)       |
+| **⭐⭐⭐ 手机卡已经能上网了（10-29 打通，12-07 定版）** —— 数据面打通全过程：`insmod` 时序、下行聚合问题、332–374 KB/s 实测、SIM 卡兼容性、全套红线；**12-07 补上最终根因**：ep16 的 `.aggregation` 被关成 `false` 却没清限制参数，整个端点被判非法 → 下行全死 | [docs/蜂窝G5-数据面打通.md](docs/蜂窝G5-数据面打通.md) / [修复记录 §21](docs/修复记录.md) |
 | **⭐ 短信收发与转发（10-29）** —— 收 / 发 / 转发全通，1102 端口 API，原版 3 个 bug 的定位与修法                                                      | [docs/短信转发与发送.md](docs/短信转发与发送.md)             |
 | **⭐ 息屏运行（10-29）** —— 关背光而不是 blank；DPU commit 超时的实测证据与开关脚本                                                               | [docs/息屏与背光.md](docs/息屏与背光.md)                 |
 | **📘 完整流程 + 编译 + 踩坑总汇（首选入口）** —— 从零到可用的全流程、四处编译详解、40+ 条坑的症状/根因/修法、判据速查、红线清单、排错决策树                                       | [docs/完整流程与编译踩坑总汇.md](docs/完整流程与编译踩坑总汇.md)     |
 | **🔑 访问入口速查（SSH / 串口 / 1Panel / 青龙 / 短信）** —— 所有后台地址与端口、三张网卡怎么走、实测可达性、连不上怎么查                                            | [docs/访问入口速查.md](docs/访问入口速查.md)               |
-| **重编内核** —— 必改的配置项、编译产物校验                                                                                               | [kernel/README.md](kernel/README.md)           |
+| **重编内核** —— 必改的配置项、编译产物校验；**全部源码改动**（26 文件 +10995/−684）在 `kernel/patches/` | [kernel/README.md](kernel/README.md) / [patches/README.md](kernel/patches/README.md) |
 
 > 全部文档为中文，按"**症状 → 判据 → 根因 → 修法**"组织，每个结论都带实测数据。
 
@@ -230,6 +230,29 @@ ssh root@192.168.137.2          # 也可以直接用 root 密码登录（已放�
 
 详细步骤与校验方法见 [kernel/README.md](kernel/README.md)。
 
+这两项决定"能不能正常跑起来"；还有一批决定"会不会突然硬挂"的防护项（内存保留区、UFS BKOPS、PSTORE、CPU idle），列在下一节。
+
+---
+
+## 内核补丁改了什么
+
+`kernel/patches/z17s-6.12.95-all.patch`（26 文件 / +10995 / −684，基线 `af32c85`）里，
+除 IPA 蜂窝那 8000 行，还有六处**不修就出事**的改动：
+
+| 位置 | 改动 | 不修的后果 |
+| --- | --- | --- |
+| `dts` 保留区 | 补回 `hyp_mem`(0x85800000, 6M)、`xbl_mem`(0x85e00000, 1M)、`tz_mem`(0x86200000, 45M)，全部 `no-map` | 上游 `/delete-node/` 删了这三个区却没补回，Linux 把 hypervisor / TrustZone 内存当普通页使用。内存压力推到 0x85800000（物理 2.09G）就**整机硬挂，零内核打印** |
+| `dts` gsiloader | `qcom,gsi-loader = "self"` | GSI 固件由 AP 自己加载，不依赖 modem 的 boot 流程 |
+| `defconfig` | `CGROUP_BPF=y`、`RPMSG_QCOM_SMD=y`、关掉 `ARM_PSCI_CPUIDLE`、补 `PSTORE_*` 全套 + `MAGIC_SYSRQ` + hung task / lockup 检测 | 容器全崩；CPU idle 下 USB 与网络掉线；崩溃后拿不到 pstore 现场 |
+| `ufshcd.c` | `ufshcd.z17s_ignore_urgent_bkops` —— 忽略 urgent BKOPS 异常事件 | 重 IO（`docker build` 写镜像层）时 BKOPS_STATUS 1.5s 不响应 → `-ETIMEDOUT` → 控制器进坏状态、寄存器访问卡在 MMIO：**串口静默 454 秒、pstore 为空、Wi-Fi 与 USB 网同时消失** |
+| `ath10k` | `-EAGAIN` 不再置 `rx_confused` | RX 环枯竭 → 固件 assert → ADSP 崩 → **modem 一起崩**（Wi-Fi 一高传输就死） |
+| `qmi_interface.c` | `z17s_qmi_dbg=1` 打印全部 QMI 消息（含 mainline 静默吞掉的 `NOHANDLER` / `DECODEFAIL`） | 默认静默，排查 IPA 握手时看不到任何线索 |
+
+> ⚠️ 三个**运行时**开关容易忘：IPA 的 `z17s_uc_power_early=1` 只在 probe 生效（**改完必须断电**）；
+> `ufshcd.z17s_ignore_urgent_bkops=0` 可走 cmdline 关掉；`qmi_helpers.z17s_qmi_dbg=1` 打开 QMI 全量打印。
+> 其余 `z17s_*` 参数（`z17s_aggr_reg` / `z17s_prog_status_ep` / `z17s_status_ep` / `z17s_holb_show` …）
+> 见 [kernel/patches/README.md](kernel/patches/README.md)。
+
 ---
 
 ## 已知问题
@@ -250,13 +273,16 @@ Wi-Fi 与蜂窝**都已打通**（蜂窝 2026-10-29 上午，Wi-Fi 2026-10-29 �
   修法：把 `-EAGAIN` 从 `fallthrough` 里拆出来，只 `__skb_queue_purge()` 这一小段并 `return 0`，  
   不置 `rx_confused`。实测同一次故障（每次 3 个 MSDU）照常发生，丢 5 段之后 31 MB 照跑。  
   详见 [docs/WiFi-A-MSDU修复.md](docs/WiFi-A-MSDU修复.md)。
-- ~~**蜂窝（手机卡）上不了网**~~ → **✅ 2026-10-29 已解决，能真正上网**（下行 2.85–3.0 Mbit/s，已是套餐上限；开机自动上线）。  
+- ~~**蜂窝（手机卡）上不了网**~~ → **✅ 2026-10-29 打通，12-07 定版，能真正上网**（下行 2.85–3.0 Mbit/s，已是套餐上限；**开机 49 秒全自动上线**，三次冷启动判据全绿）。  
   历史脉络：MSM8998 的 modem 数据**必须经过 IPA 加速器**，早期 `ipa.ko` 一加载就把本机重启  
   （`# IPA resets this NX595J with the current 6.12 device tree`），因此进了黑名单；09-25 改判"值得一试"  
   （主线原生支持 `qcom,msm8998-ipa`、设备树接线完整、Android 下成功过）；09-30 **G3 通关**  
-  （单进程 libqmi 拿到联通真实 IP）；10-29 **G5 打通数据面**。  
-  ⇒ 卡住的从来不是"主线不支持蜂窝"，而是两个很具体的坑：**`insmod` 时机** 和 **ep16 聚合**。  
-  详见 [docs/蜂窝G5-数据面打通.md](docs/蜂窝G5-数据面打通.md)。
+  （单进程 libqmi 拿到联通真实 IP）；10-29 **G5 打通数据面**；12-07 **定位最后一个回归**并把自启固化进 systemd。  
+  ⇒ 卡住的从来不是"主线不支持蜂窝"，而是三个很具体的坑：**`insmod` 时机**、**ep16 聚合参数的合法性**、**uC 上电时机**。  
+  ep16 那条尤其阴 —— 把 `.aggregation` 改成 `false` 却留着 `aggr_time_limit` / `aggr_close_eof`，
+  校验直接判整个端点非法、**ep16 从未创建 ⇒ 下行 100% 死**；而此时上行 GSI / QMI / filter 全部"健康"，
+  极易误判成 modem 固件问题（历史上确实误判了好几轮）。详见 [修复记录 §21](docs/修复记录.md)。  
+  修复都在 [kernel/patches](kernel/patches/README.md) 里，详见 [docs/蜂窝G5-数据面打通.md](docs/蜂窝G5-数据面打通.md)。
 - **关机"慢"的真相**：一次干净关机其实只要 **约 11 秒**，其中 **10.7 秒在等 `docker.service` 停** ——  
   关机前 `systemctl stop docker` 能压到 1~~2 秒。另外按电源键 **点一下就该松手**  
   （logind 实测 `HandlePowerKeyLongPress=ignore`，"按多久"软件层完全不管；  
