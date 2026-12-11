@@ -1,0 +1,17 @@
+[Unit]
+Description=Z17S power key -> backlight toggle
+After=multi-user.target z17s-screen.service
+Wants=z17s-screen.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/sbin/z17s-pwrkey.py
+Restart=always
+RestartSec=2
+Nice=-5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

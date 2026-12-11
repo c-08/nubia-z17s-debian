@@ -39,7 +39,7 @@
 | **短信**               | ✅ **可用（10-29 打通）** | 收、发、转发全通。QMI WMS（service 5）在，ModemManager 1.24 完整接管。已装 **DbusSmsForwardCPlus**（`dbussms.service`）：网页 + HTTP API 在 **1102** 端口，`GET /api?telnum=…&smstext=…` 即可发短信，收到短信实时转发到 **企业微信群机器人**（key 单独存 `/root/sms/webhook.conf`，600 权限，不进仓库）。转发失败会重试 3 次并落待补发队列，`z17s-sms-replay.timer` 每 5 min 自动补发 —— **刚开机没网时不丢消息**。**原版在 MM 1.24 上完全不可用**（modem 路径写死 `Modem/0`、match 规则同样写死、收发共用一条 D-Bus 连接会挂死），已修 3 个 bug。见 [docs/短信转发与发送.md](docs/短信转发与发送.md) |
 | 摄像头 / NFC / 指纹 / 传感器 | ❓                  | 未验证                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 显示                   | ⚠️                 | 下半屏重叠（上游已知缺陷）                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| **息屏运行**             | ✅ **可用（10-29）**    | `z17s-screen off` 关背光息屏、`on` 恢复，开机由 `z17s-screen.service` 自动执行。**只动背光，绝不用 `fb0/blank`** —— 本机 DPU 原子提交扛不住 `blank=4`，写下去立刻报 `vblank timeout` / `commit done -110`。见 [docs/息屏与背光.md](docs/息屏与背光.md)                                                                                                                                                                                                                                             |
+| **息屏运行**             | ✅ **可用（10-29）**    | `z17s-screen off` 关背光息屏、`on` 恢复，**机身电源键按一下即切换**，开机由 `z17s-screen.service` 自动执行。**只动背光，绝不用 `fb0/blank`** —— 本机 DPU 原子提交扛不住 `blank=4`，写下去立刻报 `vblank timeout` / `commit done -110`。见 [docs/息屏与背光.md](docs/息屏与背光.md)                                                                                                                                                                                                                                             |
 | **电池充电上限 80%**       | ✅ **可用（12-11）**    | 本机**没有可用 SOC**（`VBAT_SNS` 引脚悬空、无 `capacity`、QBG 驱动与电池曲线都缺），改用 **SMB2 恒压封顶**：内核补丁把 `FLOAT_VOLTAGE_CFG` / `CHARGING_ENABLE_CMD` 暴露成标准 `constant_charge_voltage` / `charge_behaviour`，写 `4147500` µV 即封在 ≈80%；开机由 `z17s-cv-limit.service`（`After=z17s-up.service`）自动写回。见 [docs/电池-80%充电上限.md](docs/电池-80%充电上限.md) |
 
 **结论：这是一台"USB 为主，蜂窝 + Wi-Fi 都可用"的机器。** 日常网络走 USB（0ms 延迟、稳定），  
@@ -72,7 +72,7 @@
 | **⭐⭐ 手机卡最新进展（G3 已通）** —— 单进程 libqmi 三步连做拿到联通真实 IP；`ip link set rmnet_ipa0 up` 硬挂起的零日志尸检与源码级根因；下一步仪器化热换方案                | [docs/蜂窝G3与IPA数据面.md](docs/蜂窝G3与IPA数据面.md)     |
 | **⭐⭐⭐ 手机卡已经能上网了（10-29 打通，12-07 定版）** —— 数据面打通全过程：`insmod` 时序、下行聚合问题、332–374 KB/s 实测、SIM 卡兼容性、全套红线；**12-07 补上最终根因**：ep16 的 `.aggregation` 被关成 `false` 却没清限制参数，整个端点被判非法 → 下行全死 | [docs/蜂窝G5-数据面打通.md](docs/蜂窝G5-数据面打通.md) / [修复记录 §21](docs/修复记录.md) |
 | **⭐ 短信收发与转发（10-29）** —— 收 / 发 / 转发全通，1102 端口 API，原版 3 个 bug 的定位与修法                                                      | [docs/短信转发与发送.md](docs/短信转发与发送.md)             |
-| **⭐ 息屏运行（10-29）** —— 关背光而不是 blank；DPU commit 超时的实测证据与开关脚本                                                               | [docs/息屏与背光.md](docs/息屏与背光.md)                 |
+| **⭐ 息屏运行 / 电源键切换（10-29、12-11）** —— 关背光而不是 blank；DPU commit 超时的实测证据；电源键按一下息屏、再按亮屏（含 logind `HandlePowerKey` 必改项） | [docs/息屏与背光.md](docs/息屏与背光.md)                 |
 | **🔋 电池封顶 80%（12-11）** —— QBG 为什么不可用、SMB2 恒压换算、补丁两个属性、systemd 时序坑、停充实测与限制                                                | [docs/电池-80%充电上限.md](docs/电池-80%充电上限.md)        |
 | **📡 IPv6 / 双栈到底行不行（12-11）** —— 6 条路线逐条证伪、`ip_family` 穷举、APN 决定 IP 族、v6-only 无 NAT64 实测、3 条红线                                       | [docs/蜂窝IPv6-双栈探索.md](docs/蜂窝IPv6-双栈探索.md)      |
 | **📘 完整流程 + 编译 + 踩坑总汇（首选入口）** —— 从零到可用的全流程、四处编译详解、40+ 条坑的症状/根因/修法、判据速查、红线清单、排错决策树                                       | [docs/完整流程与编译踩坑总汇.md](docs/完整流程与编译踩坑总汇.md)     |
@@ -143,9 +143,13 @@
 │       ├── forward.sh                Shell 转发钩子（落盘 + 调 wecom.py）
 │       ├── wecom.py                  ⭐ 企业微信群机器人推送（json.dumps 构造，中文安全）
 │       └── webhook.conf.example      机器人 key 模板（真 key 只存设备上，600）
-│   └── screen/                 息屏与背光（见 docs/息屏与背光.md）
+│   └── screen/                 息屏与背光 + 电源键切换（见 docs/息屏与背光.md）
 │       ├── z17s-screen               ⭐ on/off/status（只动背光，不碰 fb0/blank）
-│       └── z17s-screen.service       开机自动息屏（sleep 8 等显示栈就绪）
+│       ├── z17s-screen.service       开机自动息屏（sleep 8 等显示栈就绪）
+│       ├── z17s-pwrkey.py            ⭐ 电源键守护：KEY_POWER → z17s-screen on/off
+│       ├── z17s-pwrkey.service       守护 unit（Restart=always，开机自启）
+│       ├── 10-z17s-pwrkey.conf       logind drop-in：HandlePowerKey=ignore（否则按一下就关机）
+│       └── evdump.py                 原始按键事件抓取（排查用）
 ├── kernel/
 │   ├── README.md               内核重编要点（必改项 + 产物校验）
 │   ├── build-*.sh              上游构建脚本
