@@ -42,6 +42,8 @@ backup/
 *.img.gz
 *.dd.gz
 *.raw
+# 例外：已签名、含电池 80% 上限补丁的内核镜像允许入库（约 36 MB）
+!kernel/images/boot-battery-v16-signed.img
 
 # 日志
 *.log

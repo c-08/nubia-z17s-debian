@@ -1,0 +1,161 @@
+diff --git a/drivers/power/supply/qcom_pmi8998_charger.c b/drivers/power/supply/qcom_pmi8998_charger.c
+index 81acbd8b2..9ff0ff98e 100644
+--- a/drivers/power/supply/qcom_pmi8998_charger.c
++++ b/drivers/power/supply/qcom_pmi8998_charger.c
+@@ -397,6 +397,9 @@ struct smb2_chip {
+ 	struct iio_channel *usb_in_v_chan;
+ 
+ 	struct power_supply *chg_psy;
++
++	/* Software charge-enable state (CHARGING_ENABLE_CMD bit 0) */
++	unsigned int charge_behaviour;
+ };
+ 
+ static enum power_supply_property smb2_properties[] = {
+@@ -409,6 +412,8 @@ static enum power_supply_property smb2_properties[] = {
+ 	POWER_SUPPLY_PROP_HEALTH,
+ 	POWER_SUPPLY_PROP_ONLINE,
+ 	POWER_SUPPLY_PROP_USB_TYPE,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
+ };
+ 
+ static int smb2_get_prop_usb_online(struct smb2_chip *chip, int *val)
+@@ -651,6 +656,67 @@ static int smb2_get_prop_health(struct smb2_chip *chip, int *val)
+ 	}
+ }
+ 
++#define SMB2_FLOAT_BASE_UV	3487500
++#define SMB2_FLOAT_STEP_UV	7500
++
++static int smb2_get_float_voltage(struct smb2_chip *chip, int *val)
++{
++	unsigned int reg;
++	int rc;
++
++	rc = regmap_read(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG, &reg);
++	if (rc < 0)
++		return rc;
++
++	reg &= FLOAT_VOLTAGE_SETTING_MASK;
++	if (!reg)
++		return -ENODATA;
++
++	*val = SMB2_FLOAT_BASE_UV + (reg - 1) * SMB2_FLOAT_STEP_UV;
++	return 0;
++}
++
++static int smb2_set_float_voltage(struct smb2_chip *chip, int uv)
++{
++	unsigned int reg;
++
++	if (uv < SMB2_FLOAT_BASE_UV)
++		return -EINVAL;
++	if (uv > SMB2_FLOAT_BASE_UV +
++		 (FLOAT_VOLTAGE_SETTING_MASK - 1) * SMB2_FLOAT_STEP_UV)
++		return -EINVAL;
++
++	reg = (uv - SMB2_FLOAT_BASE_UV) / SMB2_FLOAT_STEP_UV + 1;
++
++	return regmap_update_bits(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG,
++				  FLOAT_VOLTAGE_SETTING_MASK, reg);
++}
++
++static int smb2_set_charge_behaviour(struct smb2_chip *chip, int behaviour)
++{
++	unsigned int val;
++	int rc;
++
++	switch (behaviour) {
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++		val = CHARGING_ENABLE_CMD_BIT;
++		break;
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++		val = 0;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	rc = regmap_update_bits(chip->regmap, chip->base + CHARGING_ENABLE_CMD,
++				CHARGING_ENABLE_CMD_BIT, val);
++	if (rc < 0)
++		return rc;
++
++	chip->charge_behaviour = behaviour;
++	return 0;
++}
++
+ static int smb2_get_property(struct power_supply *psy,
+ 			     enum power_supply_property psp,
+ 			     union power_supply_propval *val)
+@@ -680,6 +746,11 @@ static int smb2_get_property(struct power_supply *psy,
+ 		return smb2_get_prop_health(chip, &val->intval);
+ 	case POWER_SUPPLY_PROP_USB_TYPE:
+ 		return smb2_apsd_get_charger_type(chip, &val->intval);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		val->intval = chip->charge_behaviour;
++		return 0;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++		return smb2_get_float_voltage(chip, &val->intval);
+ 	default:
+ 		dev_err(chip->dev, "invalid property: %d\n", psp);
+ 		return -EINVAL;
+@@ -695,6 +766,10 @@ static int smb2_set_property(struct power_supply *psy,
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		return smb2_set_current_limit(chip, val->intval);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		return smb2_set_charge_behaviour(chip, val->intval);
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++		return smb2_set_float_voltage(chip, val->intval);
+ 	default:
+ 		dev_err(chip->dev, "No setter for property: %d\n", psp);
+ 		return -EINVAL;
+@@ -706,6 +781,8 @@ static int smb2_property_is_writable(struct power_supply *psy,
+ {
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+ 		return 1;
+ 	default:
+ 		return 0;
+@@ -777,6 +854,8 @@ static const struct power_supply_desc smb2_psy_desc = {
+ 	.get_property = smb2_get_property,
+ 	.set_property = smb2_set_property,
+ 	.property_is_writeable = smb2_property_is_writable,
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
+ };
+ 
+ /* Init sequence derived from vendor downstream driver */
+@@ -930,6 +1009,7 @@ static int smb2_probe(struct platform_device *pdev)
+ 	struct power_supply_desc *desc;
+ 	struct smb2_chip *chip;
+ 	int rc, irq;
++	unsigned int val;
+ 
+ 	chip = devm_kzalloc(&pdev->dev, sizeof(*chip), GFP_KERNEL);
+ 	if (!chip)
+@@ -963,6 +1043,20 @@ static int smb2_probe(struct platform_device *pdev)
+ 	if (rc < 0)
+ 		return rc;
+ 
++	/* Reflect the real hardware state in charge_behaviour */
++	rc = regmap_read(chip->regmap, chip->base + CHARGING_ENABLE_CMD,
++			  &val);
++	if (rc < 0)
++		return dev_err_probe(chip->dev, rc,
++				     "Couldn't read charge enable state\n");
++
++	chip->charge_behaviour = (val & CHARGING_ENABLE_CMD_BIT) ?
++		POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++		POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++	dev_info(chip->dev, "charge control: behaviour=%s\n",
++		 chip->charge_behaviour == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO ?
++		 "auto" : "inhibit-charge");
++
+ 	supply_config.drv_data = chip;
+ 	supply_config.of_node = pdev->dev.of_node;
+ 

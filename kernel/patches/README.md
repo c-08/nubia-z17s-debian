@@ -1,10 +1,26 @@
-# 内核改动补丁（6.12.95，全量）
+# 内核改动补丁（6.12.95）
 
-本目录只有**一个** patch：`z17s-6.12.95-all.patch`。
+本目录有**两个** patch，基线都是 [huanhuangyun/z17s-debian](https://github.com/huanhuangyun/z17s-debian) 内核树的
+**commit `af32c85`**：
 
-它是设备上实际在跑、蜂窝 / Wi-Fi / UFS 全部工作状态下，内核源码的**全部改动**，
-以 [huanhuangyun/z17s-debian](https://github.com/huanhuangyun/z17s-debian) 内核树的
-**commit `af32c85`** 为基线。
+| patch | 内容 | 大小 |
+|---|---|---|
+| `z17s-6.12.95-all.patch` | 蜂窝 / Wi-Fi / UFS / DTS / defconfig 全部改动（**不含电池**） | 26 文件，+10995/−684，467 KB |
+| `z17s-battery-cv-limit.patch` | **电池 80% 充电上限**（SMB2 恒压 + 停充开关） | 1 文件，+94/−3 |
+
+两个 patch **互不重叠**，按顺序打即可：
+
+```sh
+git apply z17s-6.12.95-all.patch
+git apply z17s-battery-cv-limit.patch
+```
+
+---
+
+## 1. 全部改动：`z17s-6.12.95-all.patch`
+
+它是设备上实际在跑、蜂窝 / Wi-Fi / UFS 全部工作状态下，内核源码的**全部改动**。
+（电池驱动改动单独放在第二个 patch，见文末。）
 
 | 项 | 值 |
 |---|---|
@@ -91,3 +107,52 @@ make -C <内核树> O=<输出目录> ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 ```
 
 产物 `modprobe --dump-modversions` 应为 **170 条**（0 条 = insmod 报 `Invalid module format`）。
+
+---
+
+## 2. 电池 80% 上限：`z17s-battery-cv-limit.patch`
+
+只改 `drivers/power/supply/qcom_pmi8998_charger.c`，**+94 / −3**。
+完整原理、寄存器换算、systemd 时序与实测数据见
+[`docs/电池-80%充电上限.md`](../../docs/电池-80%充电上限.md)。
+
+做了什么：
+
+| 属性 | 方向 | 映射 |
+|---|---|---|
+| `POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE` | 读写 | `FLOAT_VOLTAGE_CFG`，`3487500 + (reg-1)*7500` µV |
+| `POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR` | 读写 | `CHARGING_ENABLE_CMD` bit0：`auto` / `inhibit-charge` |
+
+用户态写法：
+
+```bash
+P=/sys/class/power_supply/pmi8998-charger
+echo 4147500 > $P/constant_charge_voltage   # 80% 上限
+cat  $P/constant_charge_voltage            # 回读 4147500
+echo inhibit-charge > $P/charge_behaviour   # 停充
+echo auto           > $P/charge_behaviour   # 恢复
+```
+
+> ⚠️ 驱动 `probe` 会把 `FLOAT_VOLTAGE_CFG` 重置回 `4395000`（≈100%）。
+> 开机必须由 `z17s-cv-limit.service` 重新写 `4147500`，且该服务应为
+> `After=z17s-up.service`（**不要**用 `After=multi-user.target`，会形成自环被跳过）。
+
+### 应用与校验
+
+```sh
+git apply --check z17s-battery-cv-limit.patch
+git apply         z17s-battery-cv-limit.patch
+```
+
+重编内核（或只编 `qcom_pmi8998_charger` 所在的内核镜像）后，开机检查：
+
+```bash
+dmesg | grep -i "charge control"                 # behaviour=auto
+cat /sys/class/power_supply/pmi8998-charger/constant_charge_voltage  # 4147500
+```
+
+### 已知限制
+
+- 本机 `VBAT_SNS` 引脚悬空（`in_voltage_vbat_sns_input` 恒为 0、无 scale），
+  QBG 不可用，**没有 `capacity` 属性**，`upower` 看不到电量百分比。
+- 80% 是**电压近似**（4.1475 V），不是库仑计实测，误差约 ±5%。

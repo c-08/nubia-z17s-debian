@@ -14,6 +14,12 @@
 > 🧩 **想复现整颗内核**（IPA 蜂窝 + DTS 保留区 + defconfig + ath10k + UFS 全部改动）  
 > → **[`kernel/patches/z17s-6.12.95-all.patch`](kernel/patches/z17s-6.12.95-all.patch)**  
 > 基线 `af32c85`，26 个文件、+10995/−684，`git apply --check --reverse` 已验证与设备工作区一致。
+>
+> 🔋 **只想把充电封在 80%**（SMB2 恒压上限 + 停充开关，含补丁 / 寄存器换算 / systemd 时序）  
+> → **[docs/电池-80%充电上限.md](docs/电池-80%充电上限.md)** · 补丁 [`kernel/patches/z17s-battery-cv-limit.patch`](kernel/patches/z17s-battery-cv-limit.patch)
+>
+> 📡 **想知道 IPv6 / 双栈到底能不能搞**（6 条路线全部证伪 + 3 条红线 + v6-only 上网实测）  
+> → **[docs/蜂窝IPv6-双栈探索.md](docs/蜂窝IPv6-双栈探索.md)**
 
 ---
 
@@ -34,6 +40,7 @@
 | 摄像头 / NFC / 指纹 / 传感器 | ❓                  | 未验证                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 显示                   | ⚠️                 | 下半屏重叠（上游已知缺陷）                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | **息屏运行**             | ✅ **可用（10-29）**    | `z17s-screen off` 关背光息屏、`on` 恢复，开机由 `z17s-screen.service` 自动执行。**只动背光，绝不用 `fb0/blank`** —— 本机 DPU 原子提交扛不住 `blank=4`，写下去立刻报 `vblank timeout` / `commit done -110`。见 [docs/息屏与背光.md](docs/息屏与背光.md)                                                                                                                                                                                                                                             |
+| **电池充电上限 80%**       | ✅ **可用（12-11）**    | 本机**没有可用 SOC**（`VBAT_SNS` 引脚悬空、无 `capacity`、QBG 驱动与电池曲线都缺），改用 **SMB2 恒压封顶**：内核补丁把 `FLOAT_VOLTAGE_CFG` / `CHARGING_ENABLE_CMD` 暴露成标准 `constant_charge_voltage` / `charge_behaviour`，写 `4147500` µV 即封在 ≈80%；开机由 `z17s-cv-limit.service`（`After=z17s-up.service`）自动写回。见 [docs/电池-80%充电上限.md](docs/电池-80%充电上限.md) |
 
 **结论：这是一台"USB 为主，蜂窝 + Wi-Fi 都可用"的机器。** 日常网络走 USB（0ms 延迟、稳定），  
 出门 / 没 PC 时切蜂窝（2.85–3.0 Mbit/s，卡限速 3M，**开机 49 秒**自动上线），同一 AP 下走 Wi-Fi（15–18.5 MB/s）。  
@@ -66,6 +73,8 @@
 | **⭐⭐⭐ 手机卡已经能上网了（10-29 打通，12-07 定版）** —— 数据面打通全过程：`insmod` 时序、下行聚合问题、332–374 KB/s 实测、SIM 卡兼容性、全套红线；**12-07 补上最终根因**：ep16 的 `.aggregation` 被关成 `false` 却没清限制参数，整个端点被判非法 → 下行全死 | [docs/蜂窝G5-数据面打通.md](docs/蜂窝G5-数据面打通.md) / [修复记录 §21](docs/修复记录.md) |
 | **⭐ 短信收发与转发（10-29）** —— 收 / 发 / 转发全通，1102 端口 API，原版 3 个 bug 的定位与修法                                                      | [docs/短信转发与发送.md](docs/短信转发与发送.md)             |
 | **⭐ 息屏运行（10-29）** —— 关背光而不是 blank；DPU commit 超时的实测证据与开关脚本                                                               | [docs/息屏与背光.md](docs/息屏与背光.md)                 |
+| **🔋 电池封顶 80%（12-11）** —— QBG 为什么不可用、SMB2 恒压换算、补丁两个属性、systemd 时序坑、停充实测与限制                                                | [docs/电池-80%充电上限.md](docs/电池-80%充电上限.md)        |
+| **📡 IPv6 / 双栈到底行不行（12-11）** —— 6 条路线逐条证伪、`ip_family` 穷举、APN 决定 IP 族、v6-only 无 NAT64 实测、3 条红线                                       | [docs/蜂窝IPv6-双栈探索.md](docs/蜂窝IPv6-双栈探索.md)      |
 | **📘 完整流程 + 编译 + 踩坑总汇（首选入口）** —— 从零到可用的全流程、四处编译详解、40+ 条坑的症状/根因/修法、判据速查、红线清单、排错决策树                                       | [docs/完整流程与编译踩坑总汇.md](docs/完整流程与编译踩坑总汇.md)     |
 | **🔑 访问入口速查（SSH / 串口 / 1Panel / 青龙 / 短信）** —— 所有后台地址与端口、三张网卡怎么走、实测可达性、连不上怎么查                                            | [docs/访问入口速查.md](docs/访问入口速查.md)               |
 | **重编内核** —— 必改的配置项、编译产物校验；**全部源码改动**（26 文件 +10995/−684）在 `kernel/patches/` | [kernel/README.md](kernel/README.md) / [patches/README.md](kernel/patches/README.md) |
@@ -142,8 +151,9 @@
 │   ├── build-*.sh              上游构建脚本
 │   ├── config-6.12.95-running.txt   设备实跑内核的完整 .config（2026-12-10 更新）
 │   └── patches/
-│       ├── README.md           基线 commit / 26 文件清单 / 怎么 apply
-│       └── z17s-6.12.95-all.patch  ⭐ 内核全部改动（26 文件 +10995/−684，含 IPA ~8000 行）
+│       ├── README.md           基线 commit / 文件清单 / 怎么 apply（两个 patch）
+│       ├── z17s-6.12.95-all.patch       ⭐ 内核全部改动（26 文件 +10995/−684，含 IPA ~8000 行）
+│       └── z17s-battery-cv-limit.patch  🔋 电池 80% 上限（1 文件 +94/−3，与上一个不重叠）
 └── docs/
     ├── 项目总览.md             ⭐ 一页看完：项目地址 + 设备信息 + Wi-Fi/蜂窝为什么修不好
     ├── 蜂窝可行性评估.md       ⭐ 手机卡上网：从"无解"改判为"值得一试"（证据 + 三道门 + 逐日计划）
@@ -160,7 +170,9 @@
     ├── 修复记录.md             全部故障的现象/判据/根因/修法 + 诊断方法论（§19 整机硬挂 / §21 蜂窝 ep16）
     ├── 日志与取证.md           三层日志体系：卡死时怎么留下最后一条证据
     ├── 备份与恢复.md           四层备份策略与恢复步骤（含"RNDIS 不能搬整盘"的实测结论）
-    └── 硬件现状.md             Wi-Fi / 蜂窝 / 蓝牙 / 音频的定性与结论
+    ├── 硬件现状.md             Wi-Fi / 蜂窝 / 蓝牙 / 音频的定性与结论
+    ├── 电池-80%充电上限.md      🔋 SMB2 恒压封顶 80%：QBG 为何不可用、换算、补丁、systemd 时序
+    └── 蜂窝IPv6-双栈探索.md     📡 IPv6/双栈 6 条路线证伪 + 3 条红线 + v6-only 无 NAT64 实测
 ```
 
 ---
@@ -240,7 +252,8 @@ ssh root@192.168.137.2          # 也可以直接用 root 密码登录（已放�
 ## 内核补丁改了什么
 
 `kernel/patches/z17s-6.12.95-all.patch`（26 文件 / +10995 / −684，基线 `af32c85`）里，
-除 IPA 蜂窝那 8000 行，还有六处**不修就出事**的改动：
+除 IPA 蜂窝那 8000 行，还有六处**不修就出事**的改动；
+电池上限单独放在 `kernel/patches/z17s-battery-cv-limit.patch`（1 文件 / +94 / −3），两者不重叠：
 
 | 位置 | 改动 | 不修的后果 |
 | --- | --- | --- |
@@ -250,6 +263,7 @@ ssh root@192.168.137.2          # 也可以直接用 root 密码登录（已放�
 | `ufshcd.c` | `ufshcd.z17s_ignore_urgent_bkops` —— 忽略 urgent BKOPS 异常事件 | 重 IO（`docker build` 写镜像层）时 BKOPS_STATUS 1.5s 不响应 → `-ETIMEDOUT` → 控制器进坏状态、寄存器访问卡在 MMIO：**串口静默 454 秒、pstore 为空、Wi-Fi 与 USB 网同时消失** |
 | `ath10k` | `-EAGAIN` 不再置 `rx_confused` | RX 环枯竭 → 固件 assert → ADSP 崩 → **modem 一起崩**（Wi-Fi 一高传输就死） |
 | `qmi_interface.c` | `z17s_qmi_dbg=1` 打印全部 QMI 消息（含 mainline 静默吞掉的 `NOHANDLER` / `DECODEFAIL`） | 默认静默，排查 IPA 握手时看不到任何线索 |
+| `qcom_pmi8998_charger.c`（**独立 patch**） | 新增 `constant_charge_voltage`（映射 `FLOAT_VOLTAGE_CFG`，`3487500 + (reg-1)*7500`）与 `charge_behaviour`（`auto` / `inhibit-charge`） | 没有它就无法把充电封在 80%，也无法软件停充；驱动 probe 每次开机都会把 CV 重置回 `4395000`（≈100%） |
 
 > ⚠️ 三个**运行时**开关容易忘：IPA 的 `z17s_uc_power_early=1` 只在 probe 生效（**改完必须断电**）；
 > `ufshcd.z17s_ignore_urgent_bkops=0` 可走 cmdline 关掉；`qmi_helpers.z17s_qmi_dbg=1` 打开 QMI 全量打印。
